@@ -15,6 +15,14 @@ set_io -nowarn hub75_data[2] 47 # A3 - Red   0
 set_io -nowarn hub75_data[1] 2  # A2 - Green 0
 set_io -nowarn hub75_data[0] 4  # A1 - Blue  0
 
+ # masterboard J14 (P2) data pins
+set_io -nowarn hub75_data2[5] 25 # P2_iB1
+set_io -nowarn hub75_data2[4] 27 # P2_iG1
+set_io -nowarn hub75_data2[3] 45 # P2_iR1
+set_io -nowarn hub75_data2[2] 23 # P2_iB0
+set_io -nowarn hub75_data2[1] 26 # P2_iG0
+set_io -nowarn hub75_data2[0] 44 # P2_iR0
+
  # Row address
 set_io -nowarn hub75_addr[4] 28 # B10
 set_io -nowarn hub75_addr[3] 31 # B4

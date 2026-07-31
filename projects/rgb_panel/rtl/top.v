@@ -39,12 +39,18 @@
 `define NO_PLL	// SB_PLL40_PAD requires an external package-pin clock; internal SB_HFOSC can't feed it
 
 module top (
-	// RGB panel PMOD
+	// RGB panel PMOD - connector P1 (J13)
 	output wire [4:0] hub75_addr,
 	output wire [5:0] hub75_data,
 	output wire hub75_clk,
 	output wire hub75_le,
 	output wire hub75_blank,
+
+	// RGB panel PMOD - connector P2 (J14), data only. addr/clk/le/blank
+	// are hardware-shared with P1 above (the board fans the same FPGA
+	// pins out to both connectors via its level shifters), so only a
+	// second data bus is needed here.
+	output wire [5:0] hub75_data2,
 
 	// SPI Flash interface
 `ifdef VIDEO
@@ -69,7 +75,7 @@ module top (
 	// Params
 	localparam integer N_BANKS  = 2;
 	localparam integer N_ROWS   = 32;
-	localparam integer N_COLS   = 64;
+	localparam integer N_COLS   = 192;	// 3 panels chained per connector
 	localparam integer N_CHANS  = 3;
 	localparam integer N_PLANES = 10;
 	localparam integer BITDEPTH = 16;
@@ -91,14 +97,13 @@ module top (
 	wire rst;
 	wire clk_12m;
 
-	// Frame buffer write port
+	// Frame buffer write port - P1
 	wire [LOG_N_BANKS-1:0] fbw_bank_addr;
 	wire [LOG_N_ROWS-1:0]  fbw_row_addr;
 	wire fbw_row_store;
 	wire fbw_row_rdy;
 	wire fbw_row_swap;
 
-	//wire [23:0] fbw_data_spi;
 	wire [BITDEPTH-1:0] fbw_data;
 	wire [LOG_N_COLS-1:0] fbw_col_addr;
 	wire fbw_wren;
@@ -106,9 +111,30 @@ module top (
 	wire frame_swap;
 	wire frame_rdy;
 
+	// Frame buffer write port - P2
+	wire [LOG_N_BANKS-1:0] fbw2_bank_addr;
+	wire [LOG_N_ROWS-1:0]  fbw2_row_addr;
+	wire fbw2_row_store;
+	wire fbw2_row_rdy;
+	wire fbw2_row_swap;
+
+	wire [BITDEPTH-1:0] fbw2_data;
+	wire [LOG_N_COLS-1:0] fbw2_col_addr;
+	wire fbw2_wren;
+
+	wire frame2_swap;
+	wire frame2_rdy;
+
 
 	// Hub75 driver
 	// ------------
+	// Two independent instances, one per connector. Both run off the
+	// same clk/rst with identical config, so hub75_bcm's addr/clk/le/
+	// blank timing (a pure function of clk/rst - no other inputs feed
+	// it) comes out bit-for-bit identical on both. P1's copy drives the
+	// real (hardware-shared) pins; P2's copy of those same signals is
+	// therefore redundant and left unconnected - only its independent
+	// data output is used.
 
 	hub75_top #(
 		.N_BANKS(N_BANKS),
@@ -117,7 +143,7 @@ module top (
 		.N_CHANS(N_CHANS),
 		.N_PLANES(N_PLANES),
 		.BITDEPTH(BITDEPTH)
-	) hub75_I (
+	) hub75_P1_I (
 		.hub75_addr(hub75_addr),
 		.hub75_data(hub75_data),
 		.hub75_clk(hub75_clk),
@@ -136,8 +162,42 @@ module top (
 		.cfg_pre_latch_len(8'h80),
 		.cfg_latch_len(8'h80),
 		.cfg_post_latch_len(8'h80),
-		//.cfg_bcm_bit_len(8'h06), 
+		//.cfg_bcm_bit_len(8'h06),
 		.cfg_bcm_bit_len(8'h02), //for faster refresh rate, 24mhz panel
+		.clk(clk),
+		.rst(rst)
+	);
+
+	wire [4:0] hub75_addr2_unused;
+	wire hub75_clk2_unused, hub75_le2_unused, hub75_blank2_unused;
+
+	hub75_top #(
+		.N_BANKS(N_BANKS),
+		.N_ROWS(N_ROWS),
+		.N_COLS(N_COLS),
+		.N_CHANS(N_CHANS),
+		.N_PLANES(N_PLANES),
+		.BITDEPTH(BITDEPTH)
+	) hub75_P2_I (
+		.hub75_addr(hub75_addr2_unused),
+		.hub75_data(hub75_data2),
+		.hub75_clk(hub75_clk2_unused),
+		.hub75_le(hub75_le2_unused),
+		.hub75_blank(hub75_blank2_unused),
+		.fbw_bank_addr(fbw2_bank_addr),
+		.fbw_row_addr(fbw2_row_addr),
+		.fbw_row_store(fbw2_row_store),
+		.fbw_row_rdy(fbw2_row_rdy),
+		.fbw_row_swap(fbw2_row_swap),
+		.fbw_data(fbw2_data),
+		.fbw_col_addr(fbw2_col_addr),
+		.fbw_wren(fbw2_wren),
+		.frame_swap(frame2_swap),
+		.frame_rdy(frame2_rdy),
+		.cfg_pre_latch_len(8'h80),
+		.cfg_latch_len(8'h80),
+		.cfg_post_latch_len(8'h80),
+		.cfg_bcm_bit_len(8'h02),
 		.clk(clk),
 		.rst(rst)
 	);
@@ -145,9 +205,13 @@ module top (
 
 	// Host Streaming
 	// --------------
-	// Shows the boot-splash image (bootimg) until the host sends the
+	// P1: shows its boot-splash (tiles 0-2) until the host sends the
 	// first real frame over SPI, then switches to it permanently -
 	// covers the gap while the Raspberry Pi is still booting.
+	// P2: shows its boot-splash (tiles 3-5) persistently for now. No
+	// live stream reaches it yet - that needs either a second SPI path
+	// from the RPi or a protocol extension to say which connector a
+	// frame is for, neither of which exist yet.
 `ifdef STREAM
 	wire [LOG_N_BANKS-1:0] boot_fbw_bank_addr;
 	wire [LOG_N_ROWS-1:0]  boot_fbw_row_addr;
@@ -173,7 +237,10 @@ module top (
 	bootimg #(
 		.N_ROWS(N_BANKS * N_ROWS),
 		.N_COLS(N_COLS),
-		.BITDEPTH(BITDEPTH)
+		.BITDEPTH(BITDEPTH),
+		.ROM_FILE("bootimg_rom_p1.hex")
+		// TILE0-2 palette left at the module defaults, which match
+		// sw/mkbootimg.py --group 0 --params
 	) bootimg_I (
 		.fbw_row_addr({boot_fbw_bank_addr, boot_fbw_row_addr}),
 		.fbw_row_store(boot_fbw_row_store),
@@ -219,6 +286,31 @@ module top (
 	assign fbw_col_addr  = stream_active ? vs_fbw_col_addr  : boot_fbw_col_addr;
 	assign fbw_wren      = stream_active ? vs_fbw_wren      : boot_fbw_wren;
 	assign frame_swap    = stream_active ? vs_frame_swap    : boot_frame_swap;
+
+	bootimg #(
+		.N_ROWS(N_BANKS * N_ROWS),
+		.N_COLS(N_COLS),
+		.BITDEPTH(BITDEPTH),
+		.ROM_FILE("bootimg_rom_p2.hex"),
+		// Palette from sw/mkbootimg.py --group 1 --params - regenerate
+		// if data/spritesheet_6x14.png changes.
+		.TILE0_BG(16'h0000), .TILE0_FG(16'hff00),
+		.TILE1_BG(16'h0000), .TILE1_FG(16'hff00),
+		.TILE2_BG(16'h0000), .TILE2_FG(16'h0000)
+	) bootimg_p2_I (
+		.fbw_row_addr({fbw2_bank_addr, fbw2_row_addr}),
+		.fbw_row_store(fbw2_row_store),
+		.fbw_row_rdy(fbw2_row_rdy),
+		.fbw_row_swap(fbw2_row_swap),
+		.fbw_data(fbw2_data),
+		.fbw_col_addr(fbw2_col_addr),
+		.fbw_wren(fbw2_wren),
+		.frame_swap(frame2_swap),
+		.frame_rdy(frame2_rdy),
+		.active(1'b1),
+		.clk(clk),
+		.rst(rst)
+	);
 `endif
 
 

@@ -2,15 +2,17 @@
 #
 # mkbootimg.py
 #
-# Converts the first 64x64 tile of data/spritesheet_6x14.png (384x64, 6
-# tiles of 64x64) into a 1bpp ROM for the bootimg boot-splash module.
-# Only tile 0 is used for now, matching the single physically-connected
-# panel (N_COLS=64); extend N_TILES_USED once more panels are chained.
+# Converts a group of 3 tiles (one hub75 chain / connector) of
+# data/spritesheet_6x14.png (384x64, 6 tiles of 64x64) into a 1bpp ROM
+# for the bootimg boot-splash module. Group 0 = tiles 0,1,2 (connector
+# P1/J13), group 1 = tiles 3,4,5 (connector P2/J14) - matches the 3
+# panels chained per connector, 2 connectors = 6 cube faces layout.
 #
-# The tile is reduced to its own 2-color (fg/bg) palette via a simple
+# Each tile is reduced to its own 2-color (fg/bg) palette via a simple
 # 2-means clustering on RGB, then Floyd-Steinberg dithered to that
-# palette. This keeps ROM usage to 1 ICESTORM_RAM (EBR) block instead
-# of the 16 that a full BGR565 bitmap of the same tile would need.
+# palette. This keeps ROM usage to 2 ICESTORM_RAM (EBR) blocks per
+# group instead of the 24 that a full BGR565 bitmap of the same 3
+# tiles would need.
 #
 # Note: this project's 16-bit pixel format is BGR565 (B in the top 5
 # bits), not the more common RGB565 - verified against pgen.v's actual
@@ -18,8 +20,8 @@
 # nominal "RGB565" name.
 #
 # Usage:
-#   mkbootimg.py         -> prints $readmemh hex data (256 x 16b words)
-#   mkbootimg.py --params -> prints the fg/bg BGR565 Verilog localparams
+#   mkbootimg.py --group 0         -> prints $readmemh hex data (768 x 16b words)
+#   mkbootimg.py --group 0 --params -> prints the fg/bg BGR565 Verilog localparams
 #
 
 import os
@@ -31,9 +33,10 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(SCRIPT_DIR, '..', 'data', 'spritesheet_6x14.png')
 
 N_TILES = 6
-N_TILES_USED = 1	# only tile 0 - single panel connected right now
+TILES_PER_GROUP = 3	# 3 panels chained per connector
 TILE_W = 64
 TILE_H = 64
+GROUP_W = TILES_PER_GROUP * TILE_W
 
 
 def read_png_rgb8(path):
@@ -151,15 +154,17 @@ def dither_tile(pixels, w, h, bg, fg):
 	return bits
 
 
-def convert():
+def convert(group):
 	W, H, raw = read_png_rgb8(SRC)
 	assert W == N_TILES * TILE_W and H == TILE_H, \
 		f"expected {N_TILES * TILE_W}x{TILE_H} spritesheet, got {W}x{H}"
 
+	tile0 = group * TILES_PER_GROUP
+
 	fg_bg = []
-	all_bits = [[0] * TILE_W for _ in range(H)]
-	for t in range(N_TILES_USED):
-		x0 = t * TILE_W
+	all_bits = [[0] * GROUP_W for _ in range(H)]
+	for t in range(TILES_PER_GROUP):
+		x0 = (tile0 + t) * TILE_W
 		pix = [
 			(raw[(y * W + x0 + x) * 3], raw[(y * W + x0 + x) * 3 + 1], raw[(y * W + x0 + x) * 3 + 2])
 			for y in range(H) for x in range(TILE_W)
@@ -168,14 +173,14 @@ def convert():
 		bits = dither_tile(pix, TILE_W, H, bg, fg)
 		for y in range(H):
 			for x in range(TILE_W):
-				all_bits[y][x0 + x] = bits[y][x]
+				all_bits[y][t * TILE_W + x] = bits[y][x]
 		fg_bg.append((bg, fg))
 
 	words = []
 	cur = 0
 	nbits = 0
 	for y in range(H):
-		for x in range(TILE_W):
+		for x in range(GROUP_W):
 			cur |= (all_bits[y][x] & 1) << nbits
 			nbits += 1
 			if nbits == 16:
@@ -187,7 +192,12 @@ def convert():
 
 
 def main():
-	words, fg_bg = convert()
+	if '--group' not in sys.argv:
+		sys.exit("usage: mkbootimg.py --group {0,1} [--params]")
+	group = int(sys.argv[sys.argv.index('--group') + 1])
+	assert group in (0, 1), "group must be 0 (tiles 0-2, P1) or 1 (tiles 3-5, P2)"
+
+	words, fg_bg = convert(group)
 	if '--params' in sys.argv:
 		for t, (bg, fg) in enumerate(fg_bg):
 			print(f"\tlocalparam [15:0] TILE{t}_BG = 16'h{to_bgr565(bg):04x};")

@@ -13,7 +13,7 @@ PROJ_TESTBENCHES := \
 	hub75_top_tb
 PROJ_TOP_SRC := rtl/top.v
 PROJ_TOP_MOD := top
-PROJ_PREREQ = $(BUILD_TMP)/bootimg_rom.hex
+PROJ_PREREQ = $(BUILD_TMP)/bootimg_rom_p1.hex $(BUILD_TMP)/bootimg_rom_p2.hex
 
 # Target config
 BOARD ?= icebreaker
@@ -27,9 +27,12 @@ include ../../build/project-rules.mk
 
 # Custom rules
 
-	# Boot-splash image ROM
-$(BUILD_TMP)/bootimg_rom.hex: sw/mkbootimg.py data/spritesheet_6x14.png
-	sw/mkbootimg.py > $@
+	# Boot-splash image ROMs, one per connector (3 tiles/panels each)
+$(BUILD_TMP)/bootimg_rom_p1.hex: sw/mkbootimg.py data/spritesheet_6x14.png
+	sw/mkbootimg.py --group 0 > $@
+
+$(BUILD_TMP)/bootimg_rom_p2.hex: sw/mkbootimg.py data/spritesheet_6x14.png
+	sw/mkbootimg.py --group 1 > $@
 
 	# SPI core selection
 SPI ?= fast

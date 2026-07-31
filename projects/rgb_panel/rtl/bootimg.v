@@ -4,14 +4,16 @@
  * Boot-time splash image generator for the rgb_panel STREAM-mode design.
  *
  * Drives the same fbw_* frame-buffer-write interface as pgen.v / vstream.v,
- * but instead of computing a pattern it replays a fixed 64x64 bitmap out
- * of a small on-chip ROM, reduced to a 2-color (fg/bg) palette and
- * dithered to 1bpp so it fits in a single ICESTORM_RAM block (see
- * sw/mkbootimg.py, which converts tile 0 of data/spritesheet_6x14.png
- * into data/bootimg_rom.hex and the TILE0_FG/BG constants below).
+ * but instead of computing a pattern it replays a fixed bitmap - one
+ * 64x64 tile per chained panel - out of a small on-chip ROM, each tile
+ * reduced to its own 2-color (fg/bg) palette and dithered to 1bpp so
+ * the whole thing fits in 2 ICESTORM_RAM blocks (see sw/mkbootimg.py,
+ * which converts one group of 3 tiles of data/spritesheet_6x14.png
+ * into a ROM_FILE + the TILEn_FG/BG params below).
  *
- * This assumes the current single-panel layout: N_COLS = 64. Extend back
- * to a per-tile palette (see git history) once more panels are chained.
+ * Instantiate once per connector (3 panels chained = N_COLS=192), with
+ * ROM_FILE and the TILE0-2 params overridden per instance so each
+ * connector shows its own 3 faces of the cube.
  *
  * vim: ts=4 sw=4
  */
@@ -20,8 +22,17 @@
 
 module bootimg #(
 	parameter integer N_ROWS   = 64,	// total rows (N_BANKS * N_ROWS from top)
-	parameter integer N_COLS   = 64,	// single 64-wide panel
+	parameter integer N_COLS   = 192,	// 3 chained 64-wide panels
 	parameter integer BITDEPTH = 16,	// BGR565
+	parameter ROM_FILE = "bootimg_rom.hex",
+
+	// Palette, derived by sw/mkbootimg.py --group {0,1} --params
+	parameter [15:0] TILE0_BG = 16'h0000,
+	parameter [15:0] TILE0_FG = 16'hff00,
+	parameter [15:0] TILE1_BG = 16'h0000,
+	parameter [15:0] TILE1_FG = 16'hff00,
+	parameter [15:0] TILE2_BG = 16'h0000,
+	parameter [15:0] TILE2_FG = 16'hff00,
 
 	// Auto-set
 	parameter integer LOG_N_ROWS  = $clog2(N_ROWS),
@@ -53,11 +64,6 @@ module bootimg #(
 	localparam integer WORDS_PER_ROW = N_COLS / 16;
 	localparam integer N_WORDS = (N_ROWS * N_COLS) / 16;
 
-	// Palette, derived from tile 0 of data/spritesheet_6x14.png by
-	// sw/mkbootimg.py --params
-	localparam [15:0] TILE0_BG = 16'h0000;
-	localparam [15:0] TILE0_FG = 16'hff00;
-
 	// Signals
 	// -------
 
@@ -88,9 +94,11 @@ module bootimg #(
 	reg  [LOG_N_COLS-1:0] cnt_col_d;
 
 	wire pixel_bit;
+	wire [1:0] tile_idx;
+	reg  [15:0] tile_bg, tile_fg;
 
 	initial
-		$readmemh("bootimg_rom.hex", boot_rom);
+		$readmemh(ROM_FILE, boot_rom);
 
 
 	// FSM
@@ -171,6 +179,14 @@ module bootimg #(
 	end
 
 	assign pixel_bit = rom_dout[cnt_col_d[3:0]];
+	assign tile_idx  = cnt_col_d[LOG_N_COLS-1:6];
+
+	always @(*)
+		case (tile_idx)
+			2'd0: begin tile_bg = TILE0_BG; tile_fg = TILE0_FG; end
+			2'd1: begin tile_bg = TILE1_BG; tile_fg = TILE1_FG; end
+			default: begin tile_bg = TILE2_BG; tile_fg = TILE2_FG; end
+		endcase
 
 
 	// Front-Buffer write
@@ -178,7 +194,7 @@ module bootimg #(
 
 	assign fbw_wren = gen_d;
 	assign fbw_col_addr = cnt_col_d;
-	assign fbw_data = pixel_bit ? TILE0_FG : TILE0_BG;
+	assign fbw_data = pixel_bit ? tile_fg : tile_bg;
 
 
 	// Back-Buffer store

@@ -155,27 +155,17 @@ module pgen #(
 	// Front-Buffer write
 	// ------------------
 
-	// Generate R/B channels by taking 8 bits off the row/col counters
-	// (and wrapping to the MSBs if those are shorter than 8 bits
-	genvar i;
-	generate
-		for (i=0; i<8; i=i+1)
-		begin
-			assign color[0][7-i] = cnt_row[LOG_N_ROWS-1-(i%LOG_N_ROWS)];
-			assign color[2][7-i] = cnt_col[LOG_N_COLS-1-(i%LOG_N_COLS)];
-		end
-	endgenerate
+	// Static corner markers: TL=Red, TR=Green, BL=Blue, BR=White.
+	// No BCM/frame animation - a fixed, motionless test pattern to verify
+	// pin mapping / addressing independent of any remaining timing issues.
+	wire is_tl = (cnt_row == 0) && (cnt_col == 0);
+	wire is_tr = (cnt_row == 0) && (cnt_col == (N_COLS-1));
+	wire is_bl = (cnt_row == (N_ROWS-1)) && (cnt_col == 0);
+	wire is_br = (cnt_row == (N_ROWS-1)) && (cnt_col == (N_COLS-1));
 
-	// Moving green lines
-	wire [3:0] c0 = frame[7:4];
-	wire [3:0] c1 = frame[7:4] + 1;
-
-	wire [3:0] a0 = 4'hf - frame[3:0];
-	wire [3:0] a1 = frame[3:0];
-
-	assign color[1] =
-		(((cnt_col[3:0] == c0) || (cnt_row[3:0] == c0)) ? {a0, a0} : 8'h00) +
-		(((cnt_col[3:0] == c1) || (cnt_row[3:0] == c1)) ? {a1, a1} : 8'h00);
+	assign color[0] = (is_tl || is_br) ? 8'hff : 8'h00;
+	assign color[1] = (is_tr || is_br) ? 8'hff : 8'h00;
+	assign color[2] = (is_bl || is_br) ? 8'hff : 8'h00;
 
 	// Write enable and address
 	assign fbw_wren = fsm_state == ST_GEN_ROW;

@@ -3,6 +3,7 @@ PROJ = rgb_panel
 
 PROJ_DEPS := hub75 spi_flash spi_slave
 PROJ_RTL_SRCS := $(addprefix rtl/, \
+	bootimg.v \
 	pgen.v \
 	sysmgr.v \
 	vgen.v \
@@ -12,6 +13,7 @@ PROJ_TESTBENCHES := \
 	hub75_top_tb
 PROJ_TOP_SRC := rtl/top.v
 PROJ_TOP_MOD := top
+PROJ_PREREQ = $(BUILD_TMP)/bootimg_rom.hex
 
 # Target config
 BOARD ?= icebreaker
@@ -24,6 +26,10 @@ NEXTPNR_ARGS = --freq 35
 include ../../build/project-rules.mk
 
 # Custom rules
+
+	# Boot-splash image ROM
+$(BUILD_TMP)/bootimg_rom.hex: sw/mkbootimg.py data/spritesheet_6x14.png
+	sw/mkbootimg.py > $@
 
 	# SPI core selection
 SPI ?= fast

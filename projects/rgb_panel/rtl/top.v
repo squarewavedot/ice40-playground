@@ -36,6 +36,7 @@
 `define STREAM
 //`define PATTERN
 //`define VIDEO
+`define NO_PLL	// SB_PLL40_PAD requires an external package-pin clock; internal SB_HFOSC can't feed it
 
 module top (
 	// RGB panel PMOD
@@ -62,16 +63,13 @@ module top (
 `endif
 
 	// PMOD2 buttons
-	input  wire [2:0] pmod_btn,
-
-	// Clock
-	input  wire clk_12m
+	input  wire [2:0] pmod_btn
 );
 
 	// Params
 	localparam integer N_BANKS  = 2;
 	localparam integer N_ROWS   = 32;
-	localparam integer N_COLS   = 384;
+	localparam integer N_COLS   = 64;
 	localparam integer N_CHANS  = 3;
 	localparam integer N_PLANES = 10;
 	localparam integer BITDEPTH = 16;
@@ -87,11 +85,11 @@ module top (
 	// Clock / Reset logic
 `ifdef NO_PLL
 	reg [7:0] rst_cnt = 8'h00;
-	wire rst_i;
 `endif
 
 	wire clk;
 	wire rst;
+	wire clk_12m;
 
 	// Frame buffer write port
 	wire [LOG_N_BANKS-1:0] fbw_bank_addr;
@@ -147,7 +145,50 @@ module top (
 
 	// Host Streaming
 	// --------------
+	// Shows the boot-splash image (bootimg) until the host sends the
+	// first real frame over SPI, then switches to it permanently -
+	// covers the gap while the Raspberry Pi is still booting.
 `ifdef STREAM
+	wire [LOG_N_BANKS-1:0] boot_fbw_bank_addr;
+	wire [LOG_N_ROWS-1:0]  boot_fbw_row_addr;
+	wire boot_fbw_row_store, boot_fbw_row_swap, boot_fbw_wren, boot_frame_swap;
+	wire [BITDEPTH-1:0] boot_fbw_data;
+	wire [LOG_N_COLS-1:0] boot_fbw_col_addr;
+
+	wire [LOG_N_BANKS-1:0] vs_fbw_bank_addr;
+	wire [LOG_N_ROWS-1:0]  vs_fbw_row_addr;
+	wire vs_fbw_row_store, vs_fbw_row_swap, vs_fbw_wren, vs_frame_swap;
+	wire [23:0] vs_fbw_data;
+	wire [LOG_N_COLS-1:0] vs_fbw_col_addr;
+
+	// Sticky: once the host sends anything real, stay on the live
+	// stream forever, never fall back to the boot splash.
+	reg stream_active;
+	always @(posedge clk or posedge rst)
+		if (rst)
+			stream_active <= 1'b0;
+		else if (vs_fbw_wren | vs_fbw_row_store | vs_frame_swap)
+			stream_active <= 1'b1;
+
+	bootimg #(
+		.N_ROWS(N_BANKS * N_ROWS),
+		.N_COLS(N_COLS),
+		.BITDEPTH(BITDEPTH)
+	) bootimg_I (
+		.fbw_row_addr({boot_fbw_bank_addr, boot_fbw_row_addr}),
+		.fbw_row_store(boot_fbw_row_store),
+		.fbw_row_rdy(fbw_row_rdy),
+		.fbw_row_swap(boot_fbw_row_swap),
+		.fbw_data(boot_fbw_data),
+		.fbw_col_addr(boot_fbw_col_addr),
+		.fbw_wren(boot_fbw_wren),
+		.frame_swap(boot_frame_swap),
+		.frame_rdy(frame_rdy),
+		.active(~stream_active),
+		.clk(clk),
+		.rst(rst)
+	);
+
 	vstream #(
 		.N_ROWS(N_BANKS * N_ROWS),
 		.N_COLS(N_COLS),
@@ -157,24 +198,27 @@ module top (
 		.spi_miso(slave_miso),
 		.spi_cs_n(slave_cs_n),
 		.spi_clk(slave_clk),
-		.fbw_row_addr({fbw_bank_addr, fbw_row_addr}),
-		.fbw_row_store(fbw_row_store),
+		.fbw_row_addr({vs_fbw_bank_addr, vs_fbw_row_addr}),
+		.fbw_row_store(vs_fbw_row_store),
 		.fbw_row_rdy(fbw_row_rdy),
-		.fbw_row_swap(fbw_row_swap),
-		.fbw_data(fbw_data),
-		.fbw_col_addr(fbw_col_addr),
-		.fbw_wren(fbw_wren),
-		.frame_swap(frame_swap),
+		.fbw_row_swap(vs_fbw_row_swap),
+		.fbw_data(vs_fbw_data),
+		.fbw_col_addr(vs_fbw_col_addr),
+		.fbw_wren(vs_fbw_wren),
+		.frame_swap(vs_frame_swap),
 		.frame_rdy(frame_rdy),
 		.clk(clk),
 		.rst(rst)
 	);
 
-//	assign fbw_data = {
-//		fbw_data_spi[23:19],
-//		fbw_data_spi[15:10],
-//		fbw_data_spi[ 7: 3]
-//	};
+	assign fbw_bank_addr = stream_active ? vs_fbw_bank_addr : boot_fbw_bank_addr;
+	assign fbw_row_addr  = stream_active ? vs_fbw_row_addr  : boot_fbw_row_addr;
+	assign fbw_row_store = stream_active ? vs_fbw_row_store : boot_fbw_row_store;
+	assign fbw_row_swap  = stream_active ? vs_fbw_row_swap  : boot_fbw_row_swap;
+	assign fbw_data      = stream_active ? vs_fbw_data[BITDEPTH-1:0] : boot_fbw_data;
+	assign fbw_col_addr  = stream_active ? vs_fbw_col_addr  : boot_fbw_col_addr;
+	assign fbw_wren      = stream_active ? vs_fbw_wren      : boot_fbw_wren;
+	assign frame_swap    = stream_active ? vs_frame_swap    : boot_frame_swap;
 `endif
 
 
@@ -297,17 +341,59 @@ module top (
 	// Clock / Reset
 	// -------------
 
+	// Internal oscillator, replaces external crystal U17 (dead / bad rework joint on the board)
+	SB_HFOSC #(
+		.CLKHF_DIV("0b10")	// 48MHz / 4 = 12MHz reference for the PLL below
+	) hfosc_I (
+		.CLKHFPU(1'b1),
+		.CLKHFEN(1'b1),
+		.CLKHF(clk_12m)
+	);
+
 `ifdef NO_PLL
-	always @(posedge clk)
-		if (~rst_cnt[7])
+	// SB_PLL40_PAD (used by sysmgr.v below) requires an external package-pin
+	// clock, which the internal SB_HFOSC can't provide - use the CORE variant
+	// instead, which takes its reference from fabric. 12MHz -> 18MHz exact
+	// (DIVR/DIVF/DIVQ from `icepll -i 12 -o 18`).
+	wire pll_lock;
+	wire clk_pll;
+
+	SB_PLL40_CORE #(
+		.DIVR(4'b0000),
+		.DIVF(7'b0101111),
+		.DIVQ(3'b101),
+		.FILTER_RANGE(3'b001),
+		.FEEDBACK_PATH("SIMPLE"),
+		.DELAY_ADJUSTMENT_MODE_FEEDBACK("FIXED"),
+		.FDA_FEEDBACK(4'b0000),
+		.SHIFTREG_DIV_MODE(1'b0),
+		.PLLOUT_SELECT("GENCLK"),
+		.ENABLE_ICEGATE(1'b0)
+	) pll_I (
+		.REFERENCECLK(clk_12m),
+		.PLLOUTCORE(),
+		.PLLOUTGLOBAL(clk_pll),
+		.EXTFEEDBACK(1'b0),
+		.DYNAMICDELAY(8'h00),
+		.RESETB(1'b1),
+		.BYPASS(1'b0),
+		.LATCHINPUTVALUE(1'b0),
+		.LOCK(pll_lock),
+		.SDI(1'b0),
+		.SDO(),
+		.SCLK(1'b0)
+	);
+
+	assign clk = clk_pll;
+
+	// Hold reset until the PLL locks, then release after a short settle delay
+	always @(posedge clk or negedge pll_lock)
+		if (~pll_lock)
+			rst_cnt <= 8'h00;
+		else if (~rst_cnt[7])
 			rst_cnt <= rst_cnt + 1;
 
 	wire rst_i = ~rst_cnt[7];
-
-	SB_GB clk_gbuf_I (
-		.USER_SIGNAL_TO_GLOBAL_BUFFER(clk_12m),
-		.GLOBAL_BUFFER_OUTPUT(clk)
-	);
 
 	SB_GB rst_gbuf_I (
 		.USER_SIGNAL_TO_GLOBAL_BUFFER(rst_i),

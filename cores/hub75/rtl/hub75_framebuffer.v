@@ -218,7 +218,8 @@ module hub75_framebuffer #(
 		// We assume users as well behaved and just use wren for mux control
 	assign fb_di = wifb_data;
 	assign rofb_data = fb_do;
-	assign fb_addr = wifb_wren ? { ~fb_pingpong, wifb_addr } : { fb_pingpong, rofb_addr };
+	// SINGLE-BUFFER EXPERIMENT: write and scan out the same buffer
+	assign fb_addr = wifb_wren ? { 1'b0, wifb_addr } : { 1'b0, rofb_addr };
 	assign fb_wren = wifb_wren;
 
 

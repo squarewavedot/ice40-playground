@@ -67,6 +67,7 @@ module hub75_top #(
 	input  wire [7:0] cfg_latch_len,
 	input  wire [7:0] cfg_post_latch_len,
 	input  wire [7:0] cfg_bcm_bit_len,
+	input  wire [7:0] cfg_brightness,
 
 	// Clock / Reset
 	input  wire clk,
@@ -129,8 +130,8 @@ module hub75_top #(
 		else
 			frame_swap_pending <= (frame_swap_pending & ~scan_rdy) | frame_swap;
 
-	assign frame_rdy = ~frame_swap_pending;
-	assign scan_go = scan_rdy & ~frame_swap_pending;
+	assign frame_rdy = 1'b1;	// single buffer: no swap to wait for
+	assign scan_go = scan_rdy;
 	assign frame_swap_fb = frame_swap_pending & scan_rdy;
 
 	// The signal direction usage legend to the right of the modules has the
@@ -239,6 +240,7 @@ module hub75_top #(
 		.ctrl_go(blank_go),				// <- hub75_bcm
 		.ctrl_rdy(blank_rdy),			// -> hub75_bcm
 		.cfg_bcm_bit_len(cfg_bcm_bit_len),	// <- top
+		.cfg_brightness(cfg_brightness),	// <- top
 		.clk(clk),						// <- top
 		.rst(rst)						// <- top
 	);

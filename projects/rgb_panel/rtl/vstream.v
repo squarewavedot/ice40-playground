@@ -59,6 +59,10 @@ module vstream #(
 	output wire fbw_wren,
 
 	output wire frame_swap,
+
+		// Global brightness (command 0x10)
+	output reg  [7:0] brightness,
+
 	input  wire frame_rdy,
 
 	// Clock / Reset
@@ -188,5 +192,12 @@ module vstream #(
 	// ----------
 
 	assign frame_swap = sb_stb & sb_first & ~sb_addr[7] & sb_addr[2];
+
+	// Full brightness until the host says otherwise
+	always @(posedge clk or posedge rst)
+		if (rst)
+			brightness <= 8'hff;
+		else if (sb_stb & sb_first & ~sb_addr[7] & sb_addr[4])
+			brightness <= sb_data;
 
 endmodule // vstream

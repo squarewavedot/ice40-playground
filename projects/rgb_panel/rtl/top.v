@@ -136,6 +136,12 @@ module top (
 	// therefore redundant and left unconnected - only its independent
 	// data output is used.
 
+	// Global brightness, set by the host through vstream
+	wire [7:0] brightness;
+`ifndef STREAM
+	assign brightness = 8'hff;
+`endif
+
 	hub75_top #(
 		.N_BANKS(N_BANKS),
 		.N_ROWS(N_ROWS),
@@ -164,6 +170,7 @@ module top (
 		.cfg_post_latch_len(8'h80),
 		//.cfg_bcm_bit_len(8'h06),
 		.cfg_bcm_bit_len(8'h02), //for faster refresh rate, 24mhz panel
+		.cfg_brightness(brightness),
 		.clk(clk),
 		.rst(rst)
 	);
@@ -198,6 +205,7 @@ module top (
 		.cfg_latch_len(8'h80),
 		.cfg_post_latch_len(8'h80),
 		.cfg_bcm_bit_len(8'h02),
+		.cfg_brightness(brightness),
 		.clk(clk),
 		.rst(rst)
 	);
@@ -205,25 +213,50 @@ module top (
 
 	// Host Streaming
 	// --------------
-	// P1: shows its boot-splash (tiles 0-2) until the host sends the
-	// first real frame over SPI, then switches to it permanently -
-	// covers the gap while the Raspberry Pi is still booting.
-	// P2: shows its boot-splash (tiles 3-5) persistently for now. No
-	// live stream reaches it yet - that needs either a second SPI path
-	// from the RPi or a protocol extension to say which connector a
-	// frame is for, neither of which exist yet.
+	// Single vstream core addressing 128 logical rows (0..63 -> P1/J13,
+	// 64..127 -> P2/J14), matching the cube_fpga_rpispi kernel driver's
+	// wire protocol (see cube-fpga-rpispi.c: FPGA_LOGICAL_HEIGHT=128,
+	// FPGA_LOGICAL_WIDTH=192). Every "line data" transfer is always
+	// 192 columns for a single physical connector - only the row index
+	// sent in the following "line flush" command says which connector
+	// and which physical row it's for. The column-write phase lands in
+	// a row-agnostic staging buffer inside each hub75_top instance
+	// (see hub75_fb_writein), so it's safe - and necessary, since the
+	// row index isn't known yet when the pixel bytes arrive - to
+	// broadcast column writes to both instances' write ports
+	// identically. Only the row_store/row_swap pulse that actually
+	// commits the staged line is gated to the addressed instance, by
+	// row-index bit 6 (row<64 -> P1, row>=64 -> P2; the low 6 bits are
+	// the local {bank,row} address on whichever side is addressed).
+	// frame_swap is a single command covering the whole cube, so it's
+	// broadcast to both.
 `ifdef STREAM
+	localparam integer N_ROWS_TOTAL     = (N_BANKS * N_ROWS) * 2;
+	localparam integer LOG_N_ROWS_TOTAL = $clog2(N_ROWS_TOTAL);
+
 	wire [LOG_N_BANKS-1:0] boot_fbw_bank_addr;
 	wire [LOG_N_ROWS-1:0]  boot_fbw_row_addr;
 	wire boot_fbw_row_store, boot_fbw_row_swap, boot_fbw_wren, boot_frame_swap;
 	wire [BITDEPTH-1:0] boot_fbw_data;
 	wire [LOG_N_COLS-1:0] boot_fbw_col_addr;
 
-	wire [LOG_N_BANKS-1:0] vs_fbw_bank_addr;
-	wire [LOG_N_ROWS-1:0]  vs_fbw_row_addr;
+	wire [LOG_N_BANKS-1:0] boot_fbw2_bank_addr;
+	wire [LOG_N_ROWS-1:0]  boot_fbw2_row_addr;
+	wire boot_fbw2_row_store, boot_fbw2_row_swap, boot_fbw2_wren, boot_frame2_swap;
+	wire [BITDEPTH-1:0] boot_fbw2_data;
+	wire [LOG_N_COLS-1:0] boot_fbw2_col_addr;
+
+	wire [LOG_N_ROWS_TOTAL-1:0] vs_row_raw;
 	wire vs_fbw_row_store, vs_fbw_row_swap, vs_fbw_wren, vs_frame_swap;
 	wire [23:0] vs_fbw_data;
 	wire [LOG_N_COLS-1:0] vs_fbw_col_addr;
+
+	wire vs_row_is_p2 = vs_row_raw[LOG_N_ROWS_TOTAL-1];
+	wire [LOG_N_BANKS+LOG_N_ROWS-1:0] vs_row_local = vs_row_raw[LOG_N_BANKS+LOG_N_ROWS-1:0];
+
+	// Both frame buffers must be ready before vstream is allowed to proceed
+	wire vs_fbw_row_rdy_both = fbw_row_rdy & fbw2_row_rdy;
+	wire vs_frame_rdy_both   = frame_rdy & frame2_rdy;
 
 	// Sticky: once the host sends anything real, stay on the live
 	// stream forever, never fall back to the boot splash.
@@ -238,9 +271,12 @@ module top (
 		.N_ROWS(N_BANKS * N_ROWS),
 		.N_COLS(N_COLS),
 		.BITDEPTH(BITDEPTH),
-		.ROM_FILE("bootimg_rom_p1.hex")
-		// TILE0-2 palette left at the module defaults, which match
-		// sw/mkbootimg.py --group 0 --params
+		.ROM_FILE("bootimg_rom_p1.hex"),
+		// Palette from sw/mkbootimg.py --group 0 --params - regenerate
+		// if data/spritesheet_6x14.png changes.
+		.TILE0_BG(16'h0000), .TILE0_FG(16'hff00),
+		.TILE1_BG(16'h0000), .TILE1_FG(16'hff00),
+		.TILE2_BG(16'h0000), .TILE2_FG(16'h0000)
 	) bootimg_I (
 		.fbw_row_addr({boot_fbw_bank_addr, boot_fbw_row_addr}),
 		.fbw_row_store(boot_fbw_row_store),
@@ -257,7 +293,7 @@ module top (
 	);
 
 	vstream #(
-		.N_ROWS(N_BANKS * N_ROWS),
+		.N_ROWS(N_ROWS_TOTAL),
 		.N_COLS(N_COLS),
 		.BITDEPTH(BITDEPTH)
 	) stream_I (
@@ -265,23 +301,23 @@ module top (
 		.spi_miso(slave_miso),
 		.spi_cs_n(slave_cs_n),
 		.spi_clk(slave_clk),
-		.fbw_row_addr({vs_fbw_bank_addr, vs_fbw_row_addr}),
+		.fbw_row_addr(vs_row_raw),
 		.fbw_row_store(vs_fbw_row_store),
-		.fbw_row_rdy(fbw_row_rdy),
+		.fbw_row_rdy(vs_fbw_row_rdy_both),
 		.fbw_row_swap(vs_fbw_row_swap),
 		.fbw_data(vs_fbw_data),
 		.fbw_col_addr(vs_fbw_col_addr),
 		.fbw_wren(vs_fbw_wren),
 		.frame_swap(vs_frame_swap),
-		.frame_rdy(frame_rdy),
+		.brightness(brightness),
+		.frame_rdy(vs_frame_rdy_both),
 		.clk(clk),
 		.rst(rst)
 	);
 
-	assign fbw_bank_addr = stream_active ? vs_fbw_bank_addr : boot_fbw_bank_addr;
-	assign fbw_row_addr  = stream_active ? vs_fbw_row_addr  : boot_fbw_row_addr;
-	assign fbw_row_store = stream_active ? vs_fbw_row_store : boot_fbw_row_store;
-	assign fbw_row_swap  = stream_active ? vs_fbw_row_swap  : boot_fbw_row_swap;
+	assign {fbw_bank_addr, fbw_row_addr} = stream_active ? vs_row_local : {boot_fbw_bank_addr, boot_fbw_row_addr};
+	assign fbw_row_store = stream_active ? (vs_fbw_row_store & ~vs_row_is_p2) : boot_fbw_row_store;
+	assign fbw_row_swap  = stream_active ? (vs_fbw_row_swap  & ~vs_row_is_p2) : boot_fbw_row_swap;
 	assign fbw_data      = stream_active ? vs_fbw_data[BITDEPTH-1:0] : boot_fbw_data;
 	assign fbw_col_addr  = stream_active ? vs_fbw_col_addr  : boot_fbw_col_addr;
 	assign fbw_wren      = stream_active ? vs_fbw_wren      : boot_fbw_wren;
@@ -296,21 +332,29 @@ module top (
 		// if data/spritesheet_6x14.png changes.
 		.TILE0_BG(16'h0000), .TILE0_FG(16'hff00),
 		.TILE1_BG(16'h0000), .TILE1_FG(16'hff00),
-		.TILE2_BG(16'h0000), .TILE2_FG(16'h0000)
+		.TILE2_BG(16'h0000), .TILE2_FG(16'hff00)
 	) bootimg_p2_I (
-		.fbw_row_addr({fbw2_bank_addr, fbw2_row_addr}),
-		.fbw_row_store(fbw2_row_store),
+		.fbw_row_addr({boot_fbw2_bank_addr, boot_fbw2_row_addr}),
+		.fbw_row_store(boot_fbw2_row_store),
 		.fbw_row_rdy(fbw2_row_rdy),
-		.fbw_row_swap(fbw2_row_swap),
-		.fbw_data(fbw2_data),
-		.fbw_col_addr(fbw2_col_addr),
-		.fbw_wren(fbw2_wren),
-		.frame_swap(frame2_swap),
+		.fbw_row_swap(boot_fbw2_row_swap),
+		.fbw_data(boot_fbw2_data),
+		.fbw_col_addr(boot_fbw2_col_addr),
+		.fbw_wren(boot_fbw2_wren),
+		.frame_swap(boot_frame2_swap),
 		.frame_rdy(frame2_rdy),
-		.active(1'b1),
+		.active(~stream_active),
 		.clk(clk),
 		.rst(rst)
 	);
+
+	assign {fbw2_bank_addr, fbw2_row_addr} = stream_active ? vs_row_local : {boot_fbw2_bank_addr, boot_fbw2_row_addr};
+	assign fbw2_row_store = stream_active ? (vs_fbw_row_store &  vs_row_is_p2) : boot_fbw2_row_store;
+	assign fbw2_row_swap  = stream_active ? (vs_fbw_row_swap  &  vs_row_is_p2) : boot_fbw2_row_swap;
+	assign fbw2_data      = stream_active ? vs_fbw_data[BITDEPTH-1:0] : boot_fbw2_data;
+	assign fbw2_col_addr  = stream_active ? vs_fbw_col_addr  : boot_fbw2_col_addr;
+	assign fbw2_wren      = stream_active ? vs_fbw_wren      : boot_fbw2_wren;
+	assign frame2_swap    = stream_active ? vs_frame_swap    : boot_frame2_swap;
 `endif
 
 
@@ -445,15 +489,15 @@ module top (
 `ifdef NO_PLL
 	// SB_PLL40_PAD (used by sysmgr.v below) requires an external package-pin
 	// clock, which the internal SB_HFOSC can't provide - use the CORE variant
-	// instead, which takes its reference from fabric. 12MHz -> 18MHz exact
-	// (DIVR/DIVF/DIVQ from `icepll -i 12 -o 18`).
+	// instead, which takes its reference from fabric. 12MHz -> 12MHz (VCO 768 MHz / 64)
+	// (DIVR/DIVF/DIVQ from `icepll -i 12 -o 12`).
 	wire pll_lock;
 	wire clk_pll;
 
 	SB_PLL40_CORE #(
 		.DIVR(4'b0000),
-		.DIVF(7'b0101111),
-		.DIVQ(3'b101),
+		.DIVF(7'b0111111),	// 12 MHz panel clock (with DIVQ /64)
+		.DIVQ(3'b110),
 		.FILTER_RANGE(3'b001),
 		.FEEDBACK_PATH("SIMPLE"),
 		.DELAY_ADJUSTMENT_MODE_FEEDBACK("FIXED"),

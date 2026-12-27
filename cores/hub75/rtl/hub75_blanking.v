@@ -38,6 +38,7 @@ module hub75_blanking #(
 
 	// Config
 	input  wire [7:0] cfg_bcm_bit_len,
+	input  wire [7:0] cfg_brightness,	// 255 = full, 0 = off
 
 	// Clock / Reset
 	input  wire clk,
@@ -85,6 +86,30 @@ module hub75_blanking #(
 	// PHY
 	// ---
 
-	assign phy_blank = ~active;
+	// Dimming: the plane period stays the same (so does the refresh rate),
+	// the LEDs are only lit for the first part of it. 'ctrl_plane' is
+	// one-hot, so plane * (brightness + 1) is just a shifted copy.
+	wire [8:0] level = (cfg_brightness == 8'h00) ? 9'd0 : ({ 1'b0, cfg_brightness } + 9'd1);
+	reg  [N_PLANES+8:0] on_len;
+	reg  [N_PLANES+2:0] on_cnt;
+	integer i;
+
+	always @(*)
+	begin
+		on_len = 0;
+		for (i=0; i<N_PLANES; i=i+1)
+			if (ctrl_plane[i])
+				on_len = on_len | ({ {N_PLANES{1'b0}}, level } << i);
+	end
+
+	always @(posedge clk or posedge rst)
+		if (rst)
+			on_cnt <= 0;
+		else if (ctrl_go)
+			on_cnt <= on_len >> 6;
+		else if (on_cnt != 0)
+			on_cnt <= on_cnt - 1;
+
+	assign phy_blank = ~(active & (on_cnt != 0));
 
 endmodule // hub75_blanking

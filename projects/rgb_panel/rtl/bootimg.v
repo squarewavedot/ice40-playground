@@ -24,7 +24,7 @@ module bootimg #(
 	parameter integer N_ROWS   = 64,	// total rows (N_BANKS * N_ROWS from top)
 	parameter integer N_COLS   = 192,	// 3 chained 64-wide panels
 	parameter integer BITDEPTH = 16,	// BGR565
-	parameter ROM_FILE = "bootimg_rom.hex",
+	parameter ROM_FILE = "bootimg_rom_p1.hex",
 
 	// Palette, derived by sw/mkbootimg.py --group {0,1} --params
 	parameter [15:0] TILE0_BG = 16'h0000,

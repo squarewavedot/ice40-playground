@@ -1,0 +1,48 @@
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/doc/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+
+==================== LED CUBE CONTROLLER (pixelcube.local) ====================
+Notes for people and bots: adding a visualization to the controller's app list.
+Display: six 64x64 faces. cubed (system daemon) finds apps by folder; there is
+no central list to edit.
+
+FILES PER APP (<name> = same everywhere, lowercase, incl. the name in code)
+  /usr/libexec/cube/apps/<name>               executable (binary or script)
+  /usr/share/cube/apps/<name>/manifest.toml   menu entry
+  /usr/share/cube/apps/<name>/schema.toml     parameters, or: schema_version = 1
+
+manifest.toml
+  [app]
+  name = "<name>"
+  display_name = "My Viz"
+  version = "0.1.0"
+  category = "visualizer"        # visualizer | game | utility
+A [requires] section, if present, names exactly one of libcube|cubekit|cubego.
+
+WAYS TO BUILD
+  Python: apt install python3-ledcube ; python3 -m ledcube --help
+          example package: cube-app-pymaze (main.py beside the manifest,
+          executable = sh wrapper: exec /usr/bin/python3 <path>/main.py)
+  C++:    apt install libcube-dev ; subclass cube::CubeApp, draw in loop(),
+          cube::run(app). Template + README: cube-app-apptemplate
+  Ready-made: apt search cube-app
+
+ACTIVATE AND TEST
+  1. sudo systemctl kill -s HUP cubed         # cubed rescans apps
+  2. sudo systemctl restart cube-app-launcher # REQUIRED: restart the launcher
+                                              # so the controller menu lists it
+     systemctl is-active cube-app-launcher    # should print: active
+  3. sudo cubectl ls                          # app should be listed
+  4. sudo cubectl launch <name>               # takes over the display
+     sudo cubectl journal <name>              # if it does not start
+
+GOTCHAS
+  Apps run as user cube-app, sandboxed: no access to /home. Write state only to
+  /var/lib/cube/apps/<name>/.
+  WLED presets show up inside "WLED Effects", not as separate list entries.
+===============================================================================

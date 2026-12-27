@@ -1,0 +1,69 @@
+# /etc/cube/system.toml — adjust to match your hardware before starting cubed.
+
+[display]
+# drm_driver: DRM driver name ("cube-fpga-rpispi" for the cube SPI display)
+drm_driver  = "cube-fpga-rpispi"
+# connector: DRM connector name ("SPI-1" for the cube SPI display)
+connector   = "SPI-1"
+mode        = "384x64"
+refresh_hz  = 60
+spi_clock_hz = 35_000_000
+
+[remote_render]
+enabled = false
+bind = "127.0.0.1"
+port = 2017
+mtu_hint = "jumbo_recommended"
+
+[input]
+# Capability-based discovery is the default: any standard gamepad is adopted
+# (BTN_GAMEPAD/BTN_SOUTH, or ABS_X + buttons / ID_INPUT_JOYSTICK). The lists
+# below are optional policy filters (cube-gamepad spec §"Discovery").
+device_allow = []   # VID:PID (e.g. "2dc8:9018") or name-glob allowlist; empty = allow any gamepad
+device_deny  = []   # VID:PID or name-glob denylist (wins over allow)
+max_players  = 8    # maximum player slots (sizes the per-player arrays)
+# Local override directory for gamepad-profile TOMLs (cube-gamepad spec).
+# Shipped read-only profiles live in /usr/share/cube/gamepad-profiles; files
+# here win on conflict. Omit to use the default shown below.
+profiles_dir = "/etc/cube/gamepad-profiles"
+# Reserved keys in CANONICAL button terms (cube-gamepad spec); Player 1 only.
+# The legacy evdev spellings (BTN_SELECT/BTN_START/BTN_MODE) are still accepted
+# for one release with a deprecation warning.
+key_back  = "Select"
+key_home  = "Start"
+key_power = "Guide"
+# `system_controller_name_pattern` is removed in favour of the policy above; it
+# is still accepted as a deprecated alias (seeds device_allow + warns) so older
+# /etc/cube/system.toml files keep working for one release.
+
+[imu]
+xy_rotation_deg = 0.0
+xz_rotation_deg = 0.0
+yz_rotation_deg = 0.0
+
+[transitions]
+mode = "hard_cut"
+
+[power]
+idle_blank_after_sec = 0
+# low_battery_warn_percent: charge levels (percent) that each show one
+# low-battery warning on the panels. [] disables the warning. Re-loadable on
+# SIGHUP. Omitting it defaults to [10, 5].
+low_battery_warn_percent = [10, 5]
+
+[apps]
+# max_resident: the maximum number of concurrently resident (focused +
+# paused) non-launcher app sessions — i.e. one foreground app plus
+# (max_resident - 1) paused in the background. Beyond this cap the
+# least-recently-focused paused app is evicted (SDS v6 §1.1/§1.2).
+# Must be >= 1. Omitting this section defaults to max_resident = 1.
+max_resident = 2
+
+# [debug] is optional. Uncomment capture_on_present to dump every presented
+# frame's raw XRGB8888 pixels to the given path (the file is overwritten in
+# place each present). This mirrors the `--capture-on-present` CLI flag and is
+# re-loadable on SIGHUP: edit this value and run `kill -HUP $(pidof cubed)` to
+# turn the tap on/off without restarting cubed. Only the real DRM backend
+# honours it. See the cube-framebuffer-capture skill.
+# [debug]
+# capture_on_present = "/tmp/cube_fb.bin"

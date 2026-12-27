@@ -1,0 +1,31 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    compatible = "brcm,bcm2835";
+
+    /* Disable the existing spidev@0 node */
+    fragment@0 {
+        target = <&spidev0>;
+        __overlay__ {
+            status = "disabled";
+        };
+    };
+
+    /* Add the Cube FPGA driver to spi0 */
+    fragment@1 {
+        target = <&spi0>;
+        __overlay__ {
+            status = "okay";
+            #address-cells = <1>;
+            #size-cells = <0>;
+
+            cube_fpga: cube_fpga@0 {
+                compatible = "cube,fpga-rpispi";
+                reg = <0>; /* Chip Select 0 */
+                spi-max-frequency = <35000000>;
+                status = "okay";
+            };
+        };
+    };
+};

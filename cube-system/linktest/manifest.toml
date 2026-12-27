@@ -1,0 +1,5 @@
+[app]
+name = "linktest"
+display_name = "Link Test"
+version = "0.1.0"
+category = "utility"

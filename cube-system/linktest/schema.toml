@@ -1,0 +1,6 @@
+schema_version = 1
+
+[params.freeze]
+key = "freeze"
+type = "bool"
+default = false

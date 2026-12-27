@@ -1,0 +1,65 @@
+From 546d2753ebe9e557c7266422bbe31868c1afe1e2 Mon Sep 17 00:00:00 2001
+From: empire on pixelcube <empire@pixelcube.local>
+Date: Sun, 27 Dec 2026 23:07:18 +0100
+Subject: [PATCH] Apply the IIO mount matrix to IMU readings
+
+Accelerometer and gyroscope values were used in the sensor frame, so a
+board mounted turned by 90 degrees reported the wrong "down" direction,
+which CUBE_IMU_XZ_DEG cannot correct. A missing or malformed matrix leaves
+readings unchanged.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+---
+ src/sensors/Imu.cpp | 22 ++++++++++++++++++++--
+ 1 file changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/src/sensors/Imu.cpp b/src/sensors/Imu.cpp
+index bcacf5a..b063d05 100644
+--- a/src/sensors/Imu.cpp
++++ b/src/sensors/Imu.cpp
+@@ -44,6 +44,22 @@ constexpr double kDefaultXzDeg = 45.0;    // Mpu6050.cpp parity
+     return end == env ? kDefaultXzDeg : v;
+ }
+ 
++// Rotate a sensor-frame reading by the IIO mount matrix ("a, b, c; d, e, f;
++// g, h, i", from the device tree). Missing or malformed: unchanged.
++[[nodiscard]] Vec3f applyMountMatrix(const fs::path& dir, Vec3f v) {
++    std::ifstream file{dir / "mount_matrix"};
++    float m[9]{};
++    for (float& value : m) {
++        char separator{};
++        if (!(file >> value)) {
++            return v;
++        }
++        file >> separator;
++    }
++    return Vec3f{m[0] * v.x + m[1] * v.y + m[2] * v.z, m[3] * v.x + m[4] * v.y + m[5] * v.z,
++                 m[6] * v.x + m[7] * v.y + m[8] * v.z};
++}
++
+ }  // namespace
+ 
+ std::optional<std::string> findIioAccelDevice(std::string_view base) {
+@@ -67,7 +83,8 @@ Vec3f readIioAccelG(std::string_view deviceDir) {
+         return static_cast<float>(scale.has_value() ? raw * *scale / kGravity
+                                                      : raw / kMpuAccelDiv);
+     };
+-    return Vec3f{toG("in_accel_x_raw"), toG("in_accel_y_raw"), toG("in_accel_z_raw")};
++    return applyMountMatrix(
++        dir, Vec3f{toG("in_accel_x_raw"), toG("in_accel_y_raw"), toG("in_accel_z_raw")});
+ }
+ 
+ Vec3f readIioGyro(std::string_view deviceDir) {
+@@ -77,7 +94,8 @@ Vec3f readIioGyro(std::string_view deviceDir) {
+         const double raw = readDouble(dir / attr).value_or(0.0);
+         return static_cast<float>(scale.has_value() ? raw * *scale : raw / kMpuGyroDiv);
+     };
+-    return Vec3f{read("in_anglvel_x_raw"), read("in_anglvel_y_raw"), read("in_anglvel_z_raw")};
++    return applyMountMatrix(
++        dir, Vec3f{read("in_anglvel_x_raw"), read("in_anglvel_y_raw"), read("in_anglvel_z_raw")});
+ }
+ 
+ namespace {
+-- 
+2.47.3
+

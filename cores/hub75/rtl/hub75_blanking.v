@@ -106,7 +106,7 @@ module hub75_blanking #(
 		if (rst)
 			on_cnt <= 0;
 		else if (ctrl_go)
-			on_cnt <= on_len >> 6;
+			on_cnt <= on_len >> 5;	// 8 cycles per plane unit
 		else if (on_cnt != 0)
 			on_cnt <= on_cnt - 1;
 

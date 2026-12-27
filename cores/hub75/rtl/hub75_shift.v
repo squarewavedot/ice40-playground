@@ -60,7 +60,6 @@ module hub75_shift #(
 
 	reg active_0;
 	reg active_1;
-	reg active_2;
 	reg [LOG_N_COLS:0] cnt_0;
 	reg cnt_last_0;
 
@@ -72,39 +71,47 @@ module hub75_shift #(
 	// -------------
 
 	// Active / Valid flag
+	// The panel side runs at half the logic clock: every column is held for
+	// two cycles and the panel clock is high during the second one.
+	reg phase;
+
+	always @(posedge clk)
+		phase <= ctrl_go ? 1'b0 : ~phase;
+
 	always @(posedge clk or posedge rst)
 		if (rst) begin
 			active_0 <= 1'b0;
 			active_1 <= 1'b0;
-			active_2 <= 1'b0;
-		end else begin
-			active_0 <= (active_0 & ~cnt_last_0) | ctrl_go;
+		end else if (ctrl_go) begin
+			active_0 <= 1'b1;
+		end else if (phase) begin
+			active_0 <= active_0 & ~cnt_last_0;
 			active_1 <= active_0;
-			active_2 <= active_1;
 		end
 
-	// Counter
 	always @(posedge clk)
 		if (ctrl_go) begin
 			cnt_0 <= 0;
 			cnt_last_0 <= 1'b0;
-		end else if (active_0) begin
+		end else if (phase & active_0) begin
 			cnt_0 <= cnt_0 + 1;
 			cnt_last_0 <= (cnt_0 == (N_COLS - 2));
 		end
 
-	// Ready ?
-	assign ctrl_rdy = ~active_0;
+	// Ready only once the last column has left, so the latch can't overlap it
+	assign ctrl_rdy = ~(active_0 | active_1);
 
-
-	// Data path
-	// ---------
 
 	// RAM access
+	// ----------
+
 	assign ram_rden = active_0;
 	assign ram_col_addr = cnt_0[LOG_N_COLS-1:0];
 
+
 	// Data plane mux
+	// --------------
+
 	generate
 		for (i=0; i<(N_BANKS*N_CHANS); i=i+1)
 			assign ram_data_bit[i] = |(ram_data[((i+1)*N_PLANES)-1:i*N_PLANES] & ctrl_plane);
@@ -112,13 +119,14 @@ module hub75_shift #(
 
 	// Mux register
 	always @(posedge clk)
-		data_2 <= ram_data_bit;
+		if (phase)
+			data_2 <= ram_data_bit;
 
 
 	// PHY
 	// ---
 
 	assign phy_data = data_2;
-	assign phy_clk = active_2;
+	assign phy_clk  = active_1 & phase;
 
 endmodule // hub75_shift

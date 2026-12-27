@@ -97,9 +97,10 @@ module hub75_phy #(
 			phy_clk_f <= phy_clk;
 		end
 
-	// Clock DDR register
+	// Clock: a plain register like the data, so it rises in the middle of
+	// each two-cycle data window
 	SB_IO #(
-		.PIN_TYPE(6'b010000),
+		.PIN_TYPE(6'b010100),
 		.PULLUP(1'b0),
 		.NEG_TRIGGER(1'b0),
 		.IO_STANDARD("SB_LVCMOS")
@@ -107,8 +108,7 @@ module hub75_phy #(
 		.PACKAGE_PIN(hub75_clk),
 		.CLOCK_ENABLE(1'b1),
 		.OUTPUT_CLK(clk),
-		.D_OUT_0(1'b0),
-		.D_OUT_1(phy_clk_f)
+		.D_OUT_0(phy_clk)
 	);
 
 	// Latch

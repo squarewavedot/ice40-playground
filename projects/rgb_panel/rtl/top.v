@@ -165,11 +165,10 @@ module top (
 		.fbw_wren(fbw_wren),
 		.frame_swap(frame_swap),
 		.frame_rdy(frame_rdy),
-		.cfg_pre_latch_len(8'h80),
-		.cfg_latch_len(8'h80),
-		.cfg_post_latch_len(8'h80),
-		//.cfg_bcm_bit_len(8'h06),
-		.cfg_bcm_bit_len(8'h02), //for faster refresh rate, 24mhz panel
+		.cfg_pre_latch_len(8'h00),
+		.cfg_latch_len(8'h00),
+		.cfg_post_latch_len(8'h00),
+				.cfg_bcm_bit_len(8'h06), //for faster refresh rate, 24mhz panel
 		.cfg_brightness(brightness),
 		.clk(clk),
 		.rst(rst)
@@ -201,10 +200,10 @@ module top (
 		.fbw_wren(fbw2_wren),
 		.frame_swap(frame2_swap),
 		.frame_rdy(frame2_rdy),
-		.cfg_pre_latch_len(8'h80),
-		.cfg_latch_len(8'h80),
-		.cfg_post_latch_len(8'h80),
-		.cfg_bcm_bit_len(8'h02),
+		.cfg_pre_latch_len(8'h00),
+		.cfg_latch_len(8'h00),
+		.cfg_post_latch_len(8'h00),
+		.cfg_bcm_bit_len(8'h06),
 		.cfg_brightness(brightness),
 		.clk(clk),
 		.rst(rst)
@@ -489,15 +488,15 @@ module top (
 `ifdef NO_PLL
 	// SB_PLL40_PAD (used by sysmgr.v below) requires an external package-pin
 	// clock, which the internal SB_HFOSC can't provide - use the CORE variant
-	// instead, which takes its reference from fabric. 12MHz -> 12MHz (VCO 768 MHz / 64)
-	// (DIVR/DIVF/DIVQ from `icepll -i 12 -o 12`).
+	// instead, which takes its reference from fabric. 12MHz -> 24MHz
+	// (DIVR/DIVF/DIVQ from `icepll -i 12 -o 24`).
 	wire pll_lock;
 	wire clk_pll;
 
 	SB_PLL40_CORE #(
 		.DIVR(4'b0000),
-		.DIVF(7'b0111111),	// 12 MHz panel clock (with DIVQ /64)
-		.DIVQ(3'b110),
+		.DIVF(7'b0111111),	// 24 MHz logic, panels run at 12 MHz
+		.DIVQ(3'b101),
 		.FILTER_RANGE(3'b001),
 		.FEEDBACK_PATH("SIMPLE"),
 		.DELAY_ADJUSTMENT_MODE_FEEDBACK("FIXED"),

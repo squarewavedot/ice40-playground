@@ -90,6 +90,11 @@ module vstream #(
 
 	reg store_swap_pending;
 
+	// Whole-frame stream (command 0xA0): rows are counted here
+	reg [LOG_N_ROWS-1:0] stream_row;
+	reg stream_pending;
+	wire stream, col_end, row_end;
+
 	reg [5:0] err_cnt;
 	wire err;
 
@@ -137,7 +142,7 @@ module vstream #(
 		if (rst)
 			cnt_col <= 0;
 		else if (sb_stb)
-			cnt_col <= sb_last ? 0 : (cnt_col + trig[0]);
+			cnt_col <= (sb_last | col_end) ? 0 : (cnt_col + trig[0]);
 
 	// Register data for wide writes
 	always @(posedge clk)
@@ -149,6 +154,11 @@ module vstream #(
 	// Write commands
 	assign fbw_wren = sb_stb & sb_addr[7] & trig[0];
 	assign fbw_col_addr = cnt_col;
+
+	// In a stream, the last pixel of a row stores it
+	assign col_end = trig[0] & (cnt_col == N_COLS - 1);
+	assign stream  = sb_addr[7] & sb_addr[5];
+	assign row_end = sb_stb & stream & col_end;
 
 	// Map to color
 	generate
@@ -165,7 +175,7 @@ module vstream #(
 	// -----------------
 
 	// Direct commands
-	assign fbw_row_addr  = sb_data[LOG_N_ROWS-1:0];
+	assign fbw_row_addr  = stream_pending ? stream_row : sb_data[LOG_N_ROWS-1:0];
 	assign fbw_row_store = (sb_stb & sb_first & ~sb_addr[7] & sb_addr[0]) | (fbw_row_rdy & store_swap_pending);
 	assign fbw_row_swap  = (sb_stb & sb_first & ~sb_addr[7] & sb_addr[1]) | (fbw_row_rdy & store_swap_pending);
 
@@ -174,7 +184,27 @@ module vstream #(
 		if (rst)
 			store_swap_pending <= 1'b0;
 		else
-			store_swap_pending <= (store_swap_pending & ~fbw_row_rdy) | (sb_stb & sb_first & ~sb_addr[7] & sb_addr[3]);
+			store_swap_pending <= (store_swap_pending & ~fbw_row_rdy) | (sb_stb & sb_first & ~sb_addr[7] & sb_addr[3]) | row_end;
+
+	always @(posedge clk or posedge rst)
+		if (rst)
+			stream_pending <= 1'b0;
+		else
+			stream_pending <= (stream_pending & ~fbw_row_rdy) | row_end;
+
+	// Back to row 0 when the transfer ends
+	reg stream_done;
+	always @(posedge clk or posedge rst)
+		if (rst) begin
+			stream_done <= 1'b0;
+			stream_row  <= 0;
+		end else begin
+			stream_done <= (stream_done & stream_pending) | (sb_stb & sb_last);
+			if (stream_done & ~stream_pending)
+				stream_row <= 0;
+			else if (stream_pending & fbw_row_rdy)
+				stream_row <= stream_row + 1;
+		end
 
 	// Error tracking
 	assign err =
